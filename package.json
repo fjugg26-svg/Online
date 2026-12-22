@@ -1,0 +1,6 @@
+{
+  "name": "grau-na-quebrada",
+  "private": true,
+  "scripts": { "start": "node servidor.js" },
+  "engines": { "node": ">=18" }
+}
