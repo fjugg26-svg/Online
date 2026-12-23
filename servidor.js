@@ -10,8 +10,38 @@ const JOGO = path.join(__dirname, 'Grau_na_Quebrada.html');
 const jogadores = new Set();
 let proximo = 1;
 
+// motos .dff dos jogadores: ficam só na memória, as mais antigas saem quando enche
+const motos = new Map();
+const MOTO_MAX = 25e6, MOTOS_TOTAL = 150e6;
+let usado = 0, enviando = 0;
+const usar = id => { const d = motos.get(id); if (d) { motos.delete(id); motos.set(id, d); } return d; };
+
+function guardarMoto(req, res) {
+  if (enviando >= 4 || !jogadores.size) { res.writeHead(503); return res.end(); }
+  if (+req.headers['content-length'] > MOTO_MAX) { res.writeHead(413); req.resume(); return res.end(); }
+  const partes = []; let n = 0;
+  enviando++;
+  req.on('close', () => enviando--);
+  req.on('data', p => { n += p.length; if (n > MOTO_MAX) req.destroy(); else partes.push(p); });
+  req.on('end', () => {
+    const dados = Buffer.concat(partes), id = crypto.createHash('sha256').update(dados).digest('hex').slice(0, 16);
+    if (!usar(id)) { motos.set(id, dados); usado += dados.length; }
+    for (const [velho, d] of motos) { if (usado <= MOTOS_TOTAL) break; motos.delete(velho); usado -= d.length; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id }));
+  });
+}
+
 const servidor = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
+  res.setHeader('Access-Control-Allow-Origin', '*'); // o APK abre o jogo de outra origem
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' }); return res.end(); }
+  if (url === '/moto' && req.method === 'POST') return guardarMoto(req, res);
+  if (url.startsWith('/moto/')) {
+    const d = usar(url.slice(6));
+    res.writeHead(d ? 200 : 404, { 'Content-Type': 'application/octet-stream' });
+    return res.end(d);
+  }
   if (url !== '/' && url !== '/Grau_na_Quebrada.html') { res.writeHead(404); return res.end(); }
   fs.readFile(JOGO, (erro, dados) => {
     if (erro) { res.writeHead(500); return res.end('Coloque o Grau_na_Quebrada.html na mesma pasta do servidor.js'); }
@@ -34,6 +64,7 @@ function receber(j, texto) {
   const num = v => Number.isFinite(v) ? v : 0;
   j.sala = String(d.s || '').toUpperCase().slice(0, 8);
   j.estado = { id: j.id, n: String(d.n || 'Motoboy').slice(0, 12), m: num(d.m), x: num(d.x), y: num(d.y), z: num(d.z), h: num(d.h), l: num(d.l), w: num(d.w), p: num(d.p) };
+  if (/^[0-9a-f]{16}$/.test(d.k) && Array.isArray(d.a)) { j.estado.k = d.k; j.estado.a = d.a.slice(0, 10).map(num); usar(d.k); }
   j.visto = Date.now();
 }
 
